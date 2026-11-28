@@ -60,7 +60,6 @@ C_ERR = "#ef4444"
 
 
 def make_icon(kind, color, px=18, scale=6):
-    """Draw a crisp copy / check icon with PIL (no icon font or image files needed)."""
     s = px * scale
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
@@ -82,7 +81,6 @@ def script_of(lang_code):
     return lang_code.split("_", 1)[1] if "_" in lang_code else "Latn"
 
 
-# Script -> language code understood by fontconfig (`fc-list :lang=hi`).
 SCRIPT_FC_LANG = {
     "Deva": "hi", "Taml": "ta", "Telu": "te", "Beng": "bn", "Gujr": "gu",
     "Guru": "pa", "Knda": "kn", "Mlym": "ml", "Orya": "or", "Arab": "ur",
@@ -90,13 +88,6 @@ SCRIPT_FC_LANG = {
 
 
 class FontResolver:
-    """Picks an installed font that really contains the glyphs for a script.
-
-    Tk draws empty boxes when the chosen font has no glyphs for the script, so
-    on Linux we ask fontconfig which families cover the language and only use
-    those. Returns None for a script when no suitable font is installed.
-    """
-
     def __init__(self):
         self._installed = set(tkfont.families())
         self._cache = {}
@@ -160,7 +151,6 @@ class TranslatorApp(ctk.CTk):
         self._results = queue.Queue()
         self._warned_scripts = set()
 
-        # (light, dark) icon variants so they match the active theme
         self.icon_copy = ctk.CTkImage(
             make_icon("copy", "#6b7385"), make_icon("copy", "#aab1c5"), size=(18, 18))
         self.icon_check = ctk.CTkImage(
@@ -174,11 +164,9 @@ class TranslatorApp(ctk.CTk):
         threading.Thread(target=self._load_model_worker, daemon=True).start()
         self.after(80, self._poll_results)
 
-    # ------------------------------------------------------------ fonts
     def _font(self, size, weight="normal", family=None):
         return ctk.CTkFont(family=family or self.ui, size=size, weight=weight)
 
-    # ----------------------------------------------------------- layout
     def _build_header(self):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
@@ -224,7 +212,6 @@ class TranslatorApp(ctk.CTk):
         self.theme_switch.set("System")
         self.theme_switch.grid(row=0, column=1)
 
-        # Slim activity bar, only visible while loading / translating.
         self.progress = ctk.CTkProgressBar(
             self, mode="indeterminate", height=3, progress_color=C_ACCENT, fg_color=C_BG
         )
@@ -313,27 +300,28 @@ class TranslatorApp(ctk.CTk):
     def _build_footer(self):
         footer = ctk.CTkFrame(self, fg_color="transparent")
         footer.grid(row=2, column=0, sticky="ew", padx=28, pady=(8, 22))
-        footer.grid_columnconfigure(0, weight=1)
-        footer.grid_columnconfigure(3, weight=1)
+
+        for col in range(3):
+            footer.grid_columnconfigure(col, weight=1, uniform="footer")
 
         ctk.CTkLabel(
             footer, text="Ctrl + Enter to translate", font=self._font(12), text_color=C_MUTED
         ).grid(row=0, column=0, sticky="w")
-
-        ctk.CTkButton(
-            footer, text="Clear", width=100, height=42, corner_radius=12,
-            font=self._font(14, "bold"), fg_color=C_SECONDARY, hover_color=C_SECONDARY_HOVER,
-            text_color=C_TEXT, command=self._on_clear,
-        ).grid(row=0, column=1, padx=6)
 
         self.translate_btn = ctk.CTkButton(
             footer, text="Translate", width=170, height=42, corner_radius=12,
             font=self._font(15, "bold"), fg_color=C_ACCENT, hover_color=C_ACCENT_HOVER,
             text_color="white", command=self._on_translate, state="disabled",
         )
-        self.translate_btn.grid(row=0, column=2, padx=(6, 0))
+        self.translate_btn.grid(row=0, column=1)
 
-    # ------------------------------------------------------ model / work
+        ctk.CTkButton(
+            footer, text="Clear", width=100, height=42, corner_radius=12,
+            font=self._font(14, "bold"), fg_color=C_SECONDARY, hover_color=C_SECONDARY_HOVER,
+            text_color=C_TEXT, command=self._on_clear,
+        ).grid(row=0, column=2, sticky="e")
+
+
     def _load_model_worker(self):
         try:
             self._results.put(("model", OfflineTranslator(), None))
@@ -379,11 +367,10 @@ class TranslatorApp(ctk.CTk):
         self._set_output(result)
         self._set_status("Ready", "ok")
 
-    # ---------------------------------------------------------- actions
     def _on_ctrl_enter(self, _event):
         self._on_translate()
-        return "break"  # don't insert a newline
-
+        return "break"  
+    
     def _on_translate(self):
         if not self.model_ready:
             return
@@ -437,7 +424,6 @@ class TranslatorApp(ctk.CTk):
     def _on_target_changed(self, _value):
         self._set_output_font(LANGUAGES[self.tgt_var.get()])
 
-    # ---------------------------------------------------------- helpers
     def _set_output(self, text):
         self.output_box.configure(state="normal")
         self.output_box.delete("1.0", "end")

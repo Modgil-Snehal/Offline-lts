@@ -1,5 +1,3 @@
-"""Command line interface for the Offline Language Translation System."""
-
 from translation_engine import OfflineTranslator
 
 LANGUAGES = {
@@ -43,7 +41,7 @@ def get_language(prompt):
             if choice.lower() == name.lower():
                 return name, LANGUAGES[name]
 
-        print("❌ Invalid choice. Try again.")
+        print("Invalid choice. Try again.")
 
 
 def main():
@@ -56,7 +54,7 @@ def main():
         tgt_name, tgt_code = get_language("Select TARGET language: ")
 
         if src_code == tgt_code:
-            print("❌ Source and target languages cannot be the same.")
+            print("Source and target languages cannot be the same.")
             continue
 
         text = input(f"\nEnter text in {src_name} (or type 'exit'): ").strip()
@@ -69,7 +67,7 @@ def main():
             print(f"\nTranslated ({tgt_name}):")
             print(output)
         except Exception as e:
-            print("❌ Translation failed:", e)
+            print("Translation failed:", e)
 
 if __name__ == "__main__":
     main()

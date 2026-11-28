@@ -1,13 +1,7 @@
-"""Offline translation engine (IndicTrans2). Shared by cli.py and gui.py."""
-
-# Import required libraries
 import torch
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 from IndicTransToolkit.processor import IndicProcessor
 
-
-# Constants for offline models
-# 200M models are faster and require less RAM for offline use
 INDIC_EN_MODEL = "ai4bharat/indictrans2-indic-en-dist-200M"
 EN_INDIC_MODEL = "ai4bharat/indictrans2-en-indic-dist-200M"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -16,7 +10,6 @@ class OfflineTranslator:
     def __init__(self):
         print(f"Loading models on {DEVICE}...")
         
-        # Initialize Processor
         self.ip = IndicProcessor(inference=True)
         
         # Load Indic -> English Model
