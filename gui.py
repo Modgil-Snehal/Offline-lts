@@ -1,18 +1,6 @@
-"""Offline Indian Language Translator - modern GUI (CustomTkinter).
-
-Install once:  pip install customtkinter
-
-Highlights
-- Rounded "card" layout with light / dark themes (follows the system by default).
-- Model loading and translation run on background threads, so the window never
-  freezes; a status pill and a slim progress bar show what is happening.
-- The output font is chosen per target script from the fonts actually installed,
-  so Indic scripts render properly instead of showing boxes.
-- Ctrl+Enter translates, a swap button flips languages and text, live character
-  count, and a copy icon on both the source and target cards.
-"""
-
 import queue
+import shutil
+import subprocess
 import threading
 import tkinter.font as tkfont
 from tkinter import messagebox
@@ -41,7 +29,6 @@ LANGUAGES = {
     "Maithili": "mai_Deva",
 }
 
-# First installed font in each list wins; falls back to UI_FALLBACK_FONT.
 SCRIPT_FONT_CANDIDATES = {
     "Latn": ["Inter", "Segoe UI", "Ubuntu", "Noto Sans", "DejaVu Sans", "Arial"],
     "Deva": ["Noto Sans Devanagari", "Lohit Devanagari", "FreeSans", "Noto Sans"],
@@ -57,7 +44,6 @@ SCRIPT_FONT_CANDIDATES = {
 }
 UI_FALLBACK_FONT = "DejaVu Sans"
 
-# (light, dark) colour pairs - CustomTkinter switches automatically with the theme.
 C_BG = ("#f4f6fb", "#0f1117")
 C_CARD = ("#ffffff", "#181b24")
 C_CARD_BORDER = ("#e3e7ef", "#262b38")
@@ -96,20 +82,61 @@ def script_of(lang_code):
     return lang_code.split("_", 1)[1] if "_" in lang_code else "Latn"
 
 
+# Script -> language code understood by fontconfig (`fc-list :lang=hi`).
+SCRIPT_FC_LANG = {
+    "Deva": "hi", "Taml": "ta", "Telu": "te", "Beng": "bn", "Gujr": "gu",
+    "Guru": "pa", "Knda": "kn", "Mlym": "ml", "Orya": "or", "Arab": "ur",
+}
+
+
 class FontResolver:
-    """Picks the best installed font for a script, caching lookups."""
+    """Picks an installed font that really contains the glyphs for a script.
+
+    Tk draws empty boxes when the chosen font has no glyphs for the script, so
+    on Linux we ask fontconfig which families cover the language and only use
+    those. Returns None for a script when no suitable font is installed.
+    """
 
     def __init__(self):
         self._installed = set(tkfont.families())
         self._cache = {}
 
+    def _fontconfig_families(self, script):
+        lang = SCRIPT_FC_LANG.get(script)
+        if not lang or not shutil.which("fc-list"):
+            return []
+        try:
+            out = subprocess.run(
+                ["fc-list", f":lang={lang}", "family"],
+                capture_output=True, text=True, timeout=5,
+            ).stdout
+        except Exception:
+            return []
+        names = []
+        for line in out.splitlines():
+            for name in line.split(","):
+                name = name.strip()
+                if name and name not in names:
+                    names.append(name)
+        return names
+
     def for_script(self, script):
-        if script not in self._cache:
-            self._cache[script] = next(
-                (f for f in SCRIPT_FONT_CANDIDATES.get(script, []) if f in self._installed),
-                UI_FALLBACK_FONT,
+        if script in self._cache:
+            return self._cache[script]
+        candidates = SCRIPT_FONT_CANDIDATES.get(script, [])
+        if script == "Latn":
+            found = next((f for f in candidates if f in self._installed), UI_FALLBACK_FONT)
+        else:
+            covering = [f for f in self._fontconfig_families(script) if f in self._installed]
+            found = (
+                next((f for f in candidates if f in covering), None)
+                or (covering[0] if covering else None)
+                # no fontconfig info: trust the candidate list
+                or (None if shutil.which("fc-list") else
+                    next((f for f in candidates if f in self._installed), None))
             )
-        return self._cache[script]
+        self._cache[script] = found
+        return found
 
     def for_lang_code(self, lang_code):
         return self.for_script(script_of(lang_code))
@@ -131,6 +158,7 @@ class TranslatorApp(ctk.CTk):
         self.translator = None
         self.model_ready = False
         self._results = queue.Queue()
+        self._warned_scripts = set()
 
         # (light, dark) icon variants so they match the active theme
         self.icon_copy = ctk.CTkImage(
@@ -216,7 +244,7 @@ class TranslatorApp(ctk.CTk):
 
         self.input_box, self.input_count = self._build_card(
             body, 0, "From", self.src_var, editable=True,
-            on_lang=lambda _v: None,
+            on_lang=self._on_source_changed,
         )
         self.output_box, self.output_count = self._build_card(
             body, 2, "To", self.tgt_var, editable=False,
@@ -402,6 +430,7 @@ class TranslatorApp(ctk.CTk):
         self.input_box.delete("1.0", "end")
         self.input_box.insert("1.0", out_text)
         self._set_output(in_text)
+        self._on_source_changed(tgt)
         self._on_target_changed(tgt)
         self._update_counts()
 
@@ -417,9 +446,28 @@ class TranslatorApp(ctk.CTk):
         self.output_box.configure(state="disabled")
         self._update_counts()
 
+    def _apply_font(self, box, lang_code, size):
+        """Set the box font for a language; warn once per script if none is installed."""
+        script = script_of(lang_code)
+        family = self.fonts.for_script(script)
+        if family is None:
+            family = self.ui
+            if script not in self._warned_scripts:
+                self._warned_scripts.add(script)
+                self._set_status("No font installed for this script", "error", spin=False)
+                messagebox.showwarning(
+                    "Font missing",
+                    "No installed font can display this script, so it will show as empty boxes.\n\n"
+                    "Install Noto fonts, then restart the app:\n"
+                    "sudo apt install fonts-noto fonts-lohit-deva fonts-lohit-taml",
+                )
+        box.configure(font=self._font(size, family=family))
+
     def _set_output_font(self, tgt_code):
-        family = self.fonts.for_lang_code(tgt_code)
-        self.output_box.configure(font=self._font(17, family=family))
+        self._apply_font(self.output_box, tgt_code, 17)
+
+    def _on_source_changed(self, _value):
+        self._apply_font(self.input_box, LANGUAGES[self.src_var.get()], 16)
 
     def _update_counts(self):
         n_in = len(self.input_box.get("1.0", "end").strip())
